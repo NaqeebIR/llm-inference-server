@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llmserve playground</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e6e8ee; --muted:#8b93a7; --accent:#76b900; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.55 system-ui, "Noto Sans Bengali", sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:820px; margin:0 auto; padding:28px 18px 40px; }
+  h1 { font-size:20px; margin:0 0 4px; } h1 span { color:var(--accent); }
+  .sub { color:var(--muted); margin:0 0 20px; font-size:13px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+  label { font-size:12px; color:var(--muted); display:flex; flex-direction:column; gap:4px; }
+  input, textarea { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:9px 11px; font:inherit; }
+  input[type=number] { width:110px; }
+  textarea { width:100%; min-height:90px; resize:vertical; }
+  button { background:var(--accent); color:#0b0d10; border:0; border-radius:8px; padding:10px 18px; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  #out { white-space:pre-wrap; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; min-height:120px; margin-top:14px; }
+  #stats { display:flex; gap:18px; margin-top:10px; font:12px ui-monospace, monospace; color:var(--muted); }
+  #stats b { color:var(--text); font-weight:600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>llm<span>serve</span> playground</h1>
+  <p class="sub">Streams from <code>/v1/chat/completions</code>. Open several tabs and send at once to watch batching on <code>/health</code>.</p>
+  <div class="row">
+    <label>API key <input id="key" value="dev-key-change-me" size="24"></label>
+    <label>max_tokens <input id="max" type="number" value="128" min="1"></label>
+    <label>temperature <input id="temp" type="number" value="0.7" step="0.1" min="0" max="2"></label>
+  </div>
+  <textarea id="prompt">Explain dynamic batching in two sentences.</textarea>
+  <div class="row" style="margin-top:10px"><button id="go">Send</button></div>
+  <div id="out"></div>
+  <div id="stats"><span>TTFT <b id="ttft">–</b></span><span>tokens <b id="ntok">–</b></span><span>speed <b id="tps">–</b></span></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+$("go").onclick = async () => {
+  $("go").disabled = true; $("out").textContent = ""; ["ttft","ntok","tps"].forEach(i => $(i).textContent = "–");
+  const t0 = performance.now(); let tFirst = null, usage = null;
+  try {
+    const res = await fetch("/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + $("key").value },
+      body: JSON.stringify({ messages: [{ role: "user", content: $("prompt").value }], stream: true,
+        max_tokens: +$("max").value, temperature: +$("temp").value, stream_options: { include_usage: true } }),
+    });
+    if (!res.ok) { $("out").textContent = (await res.json()).error?.message || res.statusText; return; }
+    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
+    while (true) {
+      const { value, done } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i; while ((i = buf.indexOf("\n\n")) >= 0) {
+        const line = buf.slice(0, i).replace(/^data: /, ""); buf = buf.slice(i + 2);
+        if (line === "[DONE]") continue;
+        const msg = JSON.parse(line);
+        if (msg.error) { $("out").textContent += "\n[error] " + msg.error.message; continue; }
+        if (msg.usage) usage = msg.usage;
+        const piece = msg.choices?.[0]?.delta?.content;
+        if (piece) { if (tFirst === null) { tFirst = performance.now(); $("ttft").textContent = Math.round(tFirst - t0) + " ms"; } $("out").textContent += piece; }
+      }
+    }
+    if (usage && tFirst !== null) {
+      const secs = (performance.now() - tFirst) / 1000;
+      $("ntok").textContent = usage.completion_tokens;
+      $("tps").textContent = secs > 0 ? (usage.completion_tokens / secs).toFixed(1) + " tok/s" : "–";
+    }
+  } catch (e) { $("out").textContent = "Request failed: " + e; }
+  finally { $("go").disabled = false; }
+};
+</script>
+</body>
+</html>

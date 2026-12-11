@@ -1,0 +1,55 @@
+# One command for the whole stack:  docker compose up --build
+#   API         http://localhost:8000   (playground at /, docs at /docs)
+#   Grafana     http://localhost:3000   (anonymous viewer; dashboard "llmserve")
+#   Prometheus  http://localhost:9090
+#
+# GPU: set LLMS_DOCKERFILE=docker/Dockerfile.gpu and uncomment the `deploy` block.
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: ${LLMS_DOCKERFILE:-docker/Dockerfile}
+    ports: ["8000:8000"]
+    environment:
+      LLMS_MODEL_ID: ${LLMS_MODEL_ID:-Qwen/Qwen2.5-0.5B-Instruct}
+      LLMS_QUANTIZATION: ${LLMS_QUANTIZATION:-none}
+      LLMS_MAX_BATCH_SIZE: ${LLMS_MAX_BATCH_SIZE:-16}
+      LLMS_MAX_WAIT_MS: ${LLMS_MAX_WAIT_MS:-10}
+      LLMS_API_KEYS: ${LLMS_API_KEYS:-dev-key-change-me}
+      LLMS_JWT_SECRET: ${LLMS_JWT_SECRET:-change-this-secret-in-production-please-32b}
+      LLMS_RATE_LIMIT_PER_MINUTE: ${LLMS_RATE_LIMIT_PER_MINUTE:-120}
+      LLMS_REDIS_URL: redis://redis:6379/0
+    volumes:
+      - models:/models  # downloaded weights survive restarts
+    depends_on: [redis]
+    restart: unless-stopped
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    volumes:
+      - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ["9090:9090"]
+    depends_on: [api]
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/llmserve.json
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
+
+volumes:
+  models:
