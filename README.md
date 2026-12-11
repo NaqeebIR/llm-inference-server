@@ -4,7 +4,7 @@ An OpenAI-compatible server for open-source LLMs, built from the decode loop up.
 Concurrent requests are grouped into one GPU forward pass, tokens stream back
 per user as they are generated, and everything is measured.
 
-![tests](https://img.shields.io/badge/tests-33%20passing-brightgreen) ![python](https://img.shields.io/badge/python-3.11%2B-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
+![CI](https://github.com/NaqeebIR/llm-inference-server/actions/workflows/ci.yml/badge.svg) ![python](https://img.shields.io/badge/python-3.11%2B-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
 **What's in it**
 
