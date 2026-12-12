@@ -1,0 +1,60 @@
+{
+  "label": "batched-4bit",
+  "server": {
+    "backend": "HFBackend",
+    "device": "cuda",
+    "gpu": "Tesla T4",
+    "model": "Qwen/Qwen2.5-0.5B-Instruct",
+    "dtype": "torch.bfloat16",
+    "gpu_mem_allocated_mb": 460,
+    "max_batch_size": 64
+  },
+  "max_tokens": 128,
+  "note": "Kaggle Tesla T4, 2026-12-12. Values copied from the tables load_test.py printed in the notebook (the session's raw JSON was not kept).",
+  "results": [
+    {
+      "concurrency": 1,
+      "throughput_tok_s": 21.2,
+      "requests_per_s": 0.17,
+      "latency_p50_s": 6.0,
+      "latency_p95_s": 6.08,
+      "ttft_p50_s": 0.06,
+      "per_user_tok_s": 21.24,
+      "errors": 0,
+      "requests": 64
+    },
+    {
+      "concurrency": 4,
+      "throughput_tok_s": 71.2,
+      "requests_per_s": 0.58,
+      "latency_p50_s": 6.91,
+      "latency_p95_s": 9.09,
+      "ttft_p50_s": 0.08,
+      "per_user_tok_s": 17.99,
+      "errors": 0,
+      "requests": 64
+    },
+    {
+      "concurrency": 16,
+      "throughput_tok_s": 187.0,
+      "requests_per_s": 1.53,
+      "latency_p50_s": 8.63,
+      "latency_p95_s": 14.05,
+      "ttft_p50_s": 1.94,
+      "per_user_tok_s": 13.73,
+      "errors": 0,
+      "requests": 64
+    },
+    {
+      "concurrency": 64,
+      "throughput_tok_s": 498.0,
+      "requests_per_s": 4.06,
+      "latency_p50_s": 15.57,
+      "latency_p95_s": 16.0,
+      "ttft_p50_s": 6.43,
+      "per_user_tok_s": 8.36,
+      "errors": 0,
+      "requests": 128
+    }
+  ]
+}

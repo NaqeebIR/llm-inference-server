@@ -1,0 +1,21 @@
+{
+  "model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "gpu": "Tesla T4",
+  "results": [
+    {
+      "mode": "fp16",
+      "perplexity": 19.114,
+      "peak_gpu_mb": 1137
+    },
+    {
+      "mode": "int8",
+      "perplexity": 19.753,
+      "peak_gpu_mb": 789
+    },
+    {
+      "mode": "4bit",
+      "perplexity": 22.216,
+      "peak_gpu_mb": 639
+    }
+  ]
+}

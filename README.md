@@ -15,7 +15,7 @@ per user as they are generated, and everything is measured.
 - **Quantization**: fp16 / bf16 / INT8 / 4-bit NF4, with a perplexity script to measure the quality cost
 - **Production plumbing**: API keys + short-lived JWTs, Redis rate limiting (in-memory fallback), backpressure (503 + `Retry-After`), timeouts, client-disconnect cancellation, OpenAI-style errors
 - **Observability**: Prometheus metrics (throughput, TTFT, latency percentiles, batch size, queue depth) and a provisioned Grafana dashboard
-- **Benchmark suite**: concurrency sweep, plots, a Kaggle GPU notebook, and a vLLM baseline using the same load test
+- **Benchmark suite**: concurrency sweep, plots, a Kaggle GPU notebook, ready to run the same load test against vLLM
 - **33 tests**, including a check that batched output is *token-for-token identical* to unbatched output on a real transformer
 
 ---
@@ -113,51 +113,59 @@ All settings are environment variables (`LLMS_*`): see [`.env.example`](.env.exa
 
 ## Benchmarks
 
-### GPU results
+All numbers below were measured on a **free Kaggle Tesla T4** (one GPU) with
+**Qwen2.5-0.5B-Instruct**, using [`benchmarks/load_test.py`](benchmarks/load_test.py):
+streaming requests, 128 max new tokens, temperature 0.7, 64 requests per
+concurrency level (128 at 64 users). Reproduce with
+[`notebooks/kaggle_gpu_benchmark.ipynb`](notebooks/kaggle_gpu_benchmark.ipynb).
 
-> **TODO:** run [`notebooks/kaggle_gpu_benchmark.ipynb`](notebooks/kaggle_gpu_benchmark.ipynb) on a free Kaggle T4 and paste the tables here.
-> It runs every configuration below with the same load test (128 requests per level, 128 max tokens, temperature 0.7).
+### Dynamic batching vs. one request at a time
 
-| Setup (Qwen2.5-0.5B-Instruct, T4) | Throughput @ 32 users | p95 latency @ 32 users | GPU memory |
-|---|---|---|---|
-| Naive (`max_batch_size=1`), fp16 | | | |
-| Dynamic batching, fp16 | | | |
-| Dynamic batching, INT8 | | | |
-| Dynamic batching, 4-bit NF4 | | | |
-| vLLM (baseline) | | | |
+![Naive vs batched on a T4](results/gpu/batching.png)
 
-| Precision | Perplexity | Change vs fp16 |
-|---|---|---|
-| fp16 | | |
-| INT8 | | |
-| 4-bit NF4 | | |
+| Concurrent users | Naive throughput | Batched throughput | Speed-up | Naive p95 latency | Batched p95 latency |
+|---|---|---|---|---|---|
+| 1 | 33.5 tok/s | 33.1 tok/s | 1.0× | 3.9 s | 3.9 s |
+| 4 | 34.0 tok/s | 130.4 tok/s | 3.8× | 15.1 s | 4.5 s |
+| 16 | 33.8 tok/s | 286.0 tok/s | 8.5× | 59.8 s | 8.0 s |
+| 64 | 32.0 tok/s ⚠️ | **808.4 tok/s** | **25×** | 119.8 s ⚠️ | **10.2 s** |
 
-### Pipeline check (CPU)
+⚠️ At 64 users the naive server failed 65 of 128 requests with the 120 s timeout. The batched server failed none.
 
-Before the GPU run, the whole pipeline was tested end to end on a 2-core CPU
-with a tiny random-weight Llama (hidden size 512, 4 layers). This exercises the
-real server, real torch attention and the real load test. **It is not a model
-benchmark**: it only shows that batching works and pays off even without a GPU.
+**What this shows:** the naive server is flat at ~33 tok/s. One decode step
+reads all model weights from GPU memory for a single token, so extra users
+only add waiting time. The batched server reads the weights once per step for
+up to 64 rows, so throughput grows with load. The cost is per-user speed:
+at 64 users each stream gets ~15 tok/s instead of ~33 tok/s alone.
 
-![CPU pipeline check](results/cpu-demo/benchmark.png)
+### Quantization: speed, memory and quality
 
-| Concurrent users | Naive throughput | Batched throughput | Naive p95 latency | Batched p95 latency |
-|---|---|---|---|---|
-| 1 | 107 tok/s | 101 tok/s | 0.29 s | 0.32 s |
-| 4 | 113 tok/s | 211 tok/s | 0.93 s | 0.53 s |
-| 8 | 117 tok/s | 377 tok/s | 1.75 s | 0.69 s |
-| 16 | 105 tok/s | **436 tok/s (4.1×)** | 3.28 s | **1.05 s** |
+![fp16 vs INT8 vs 4-bit](results/gpu/quantization.png)
 
-The naive server is flat. It serves one request at a time, so more users only
-means more waiting. The batched server's throughput keeps rising with load
-while its tail latency stays low.
+| Precision (batched) | Throughput @ 64 users | p95 latency @ 64 users | Single-user speed | Weights in GPU memory | Perplexity | Quality change |
+|---|---|---|---|---|---|---|
+| fp16 | **808.4 tok/s** | **10.2 s** | 33.1 tok/s | 959 MB | 19.11 | baseline |
+| INT8 (bitsandbytes) | 191.8 tok/s | 42.7 s | 7.6 tok/s | 610 MB (−36%) | 19.75 | +3.3% |
+| 4-bit NF4 (bitsandbytes) | 498.0 tok/s | 16.0 s | 21.2 tok/s | 460 MB (−52%) | 22.22 | +16.2% |
 
-Reproduce:
-```bash
-LLMS_MAX_BATCH_SIZE=1  make run-tiny   # terminal 1, then: make bench-naive
-LLMS_MAX_BATCH_SIZE=16 make run-tiny   # terminal 1, then: make bench-batched
-make plot
-```
+**What this shows:** on this setup, quantization **saves memory but costs speed
+and quality.** For a 0.5B model the weights already fit easily on a 15 GB T4,
+so the extra de-quantization work per step is pure overhead. bitsandbytes INT8
+is the slowest, because of its outlier-decomposition matmul. Quantization pays
+off when it is the only way a model fits on the GPU, or when the freed memory
+is spent on a larger batch, which this server does not do yet.
+
+Caveats: the perplexity text is short, so treat the quality numbers as a rough
+signal. The non-quantized layers of the INT8/4-bit models loaded in bfloat16,
+which the T4 does not support natively; forcing fp16 there may narrow the gap
+(see *Limitations and what I'd build next*).
+
+### Pipeline check (CPU, no GPU)
+
+The same server and load test also run on a laptop with a tiny random-weight
+model (`make run-tiny`). On a 2-core CPU, batching still gave 4.1× throughput
+at 16 users (105 → 436 tok/s) and cut p95 latency from 3.28 s to 1.05 s.
+Details: [`results/cpu-demo/`](results/cpu-demo/).
 
 ---
 
@@ -198,11 +206,15 @@ letting latency grow without limit.
 
 ### Limitations and what I'd build next
 
+- **vLLM baseline not measured yet.** The load test works against vLLM's
+  OpenAI server unchanged; that run is next.
+- **Quantized models on T4:** load non-quantized layers in fp16 instead of
+  bfloat16 and re-measure INT8/4-bit speed.
+
 - **Continuous batching.** This server uses *request-level* batching: a new
   request waits until the current batch finishes. vLLM and TGI admit new
   requests at every decode step (iteration-level scheduling), which keeps the
-  GPU full when output lengths differ a lot. That is the main reason vLLM is
-  faster in the benchmark above.
+  GPU full when output lengths differ a lot. It is the main design difference from vLLM.
 - **Paged KV cache** (PagedAttention): allocate KV memory in blocks instead of
   one padded tensor per batch, which allows much larger batches.
 - **Speculative decoding**, **prefix caching** for shared system prompts, and
